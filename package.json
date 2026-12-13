@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "db:migrate": "tsx scripts/migrate.ts",
     "demo": "npm install && npm run db:migrate && next dev",
     "test": "TEST_DATABASE_URL=${TEST_DATABASE_URL:-postgres://localhost/leash_test} vitest run",
