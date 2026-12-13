@@ -1,7 +1,7 @@
 <!-- nexxo-fp: f5203abc -->
 # Leash: give your AI agent a budget, not your card
 
-**Live app:** _TBD after deploy_ · **Red-team evals:** `/evals` · **Live invariants:** `/invariants`
+**Live app:** https://leash.rustaceanx.com · **Red-team evals:** [/evals](https://leash.rustaceanx.com/evals) · **Live invariants:** [/invariants](https://leash.rustaceanx.com/invariants)
 
 Leash is a small VND wallet for one job: **letting an AI agent spend money for you, inside rules you set.**
 You top up a wallet, then give an agent a **mandate**:
