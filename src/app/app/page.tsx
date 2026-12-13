@@ -2,7 +2,7 @@
 "use client";
 import Link from "next/link";
 import { Fragment, useState } from "react";
-import { api, ApiError, asList, big, newIdemKey, toHistoryTx, toPaymentRequest, type Wallet } from "@/lib/api-client";
+import { api, ApiError, big, newIdemKey, type ChaosResult, type PaymentRequestsResponse, type Wallet, type WalletHistoryResponse } from "@/lib/api-client";
 import { formatVND, parseAmount } from "@/lib/money";
 import { useApi } from "@/components/use-api";
 import { Alert, Button, Card, Empty, Money, PageHeader, Skeleton, cx } from "@/components/ui";
@@ -10,9 +10,9 @@ import { fmtDate, txKindText } from "@/components/format";
 
 export default function DashboardPage() {
   const wallet = useApi<Wallet>("/api/wallet");
-  const history = useApi<unknown>("/api/wallet/history");
-  const pending = useApi<unknown>("/api/payment-requests?status=pending_approval");
-  const pendingCount = asList(pending.data, "paymentRequests", "requests").map(toPaymentRequest).filter((p) => p.status === "pending_approval").length;
+  const history = useApi<WalletHistoryResponse>("/api/wallet/history");
+  const pending = useApi<PaymentRequestsResponse>("/api/payment-requests?status=pending_approval");
+  const pendingCount = pending.data?.requests.length ?? 0;
   const refresh = () => { wallet.reload(); history.reload(); };
 
   return (
@@ -150,8 +150,6 @@ function TopUp({ onDone }: { onDone: () => void }) {
   );
 }
 
-type ChaosResult = { sent: number; applied: number; replayed: number; balanceBefore: string; balanceAfter: string };
-
 function Chaos({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<ChaosResult | null>(null);
@@ -199,9 +197,9 @@ function Chaos({ onDone }: { onDone: () => void }) {
   );
 }
 
-function History({ data, loading, error }: { data: unknown; loading: boolean; error?: ApiError }) {
+function History({ data, loading, error }: { data?: WalletHistoryResponse; loading: boolean; error?: ApiError }) {
   const [open, setOpen] = useState<string | null>(null);
-  const txs = asList(data, "transactions", "history").map(toHistoryTx);
+  const txs = data?.items ?? [];
   return (
     <Card className="p-0">
       <div className="px-5 pt-5">

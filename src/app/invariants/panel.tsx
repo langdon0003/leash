@@ -1,16 +1,12 @@
 // nexxo-fp: 1156f49b
 "use client";
-import { asList } from "@/lib/api-client";
+import type { InvariantsReport } from "@/lib/api-client";
 import { useApi } from "@/components/use-api";
 import { Alert, Button, Card, Skeleton, cx } from "@/components/ui";
 
-type Check = { name: string; ok: boolean; detail: string };
-
 export function InvariantsPanel() {
-  const q = useApi<unknown>("/api/invariants", { redirectOn401: false });
-  const r = (q.data ?? {}) as Record<string, unknown>;
-  const stamp = r.checkedAt ?? r.ranAt ?? q.at; // API time if sent, else when the result arrived
-  const checks = asList<Check>(q.data, "checks", "invariants");
+  const q = useApi<InvariantsReport>("/api/invariants", { redirectOn401: false });
+  const checks = q.data?.checks ?? [];
   const failing = checks.filter((c) => !c.ok).length;
 
   return (
@@ -22,7 +18,7 @@ export function InvariantsPanel() {
               {failing ? `${failing} of ${checks.length} checks failing` : `All ${checks.length} checks passing`}
             </p>
           ) : null}
-          {stamp !== undefined && <p className="text-xs text-ink-soft">Checked {new Date(stamp as string | number).toLocaleString("en-GB")}</p>}
+          {q.data && <p className="text-xs text-ink-soft">Checked {new Date(q.data.checkedAt).toLocaleString("en-GB")}</p>}
         </div>
         <Button variant="secondary" onClick={q.reload} loading={q.loading && !!q.data}>Re-run</Button>
       </div>

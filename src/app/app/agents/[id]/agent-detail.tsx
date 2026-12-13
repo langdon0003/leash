@@ -3,26 +3,21 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { api, ApiError, asList, big, newIdemKey, toMandate, toPaymentRequest, type Merchant } from "@/lib/api-client";
+import { api, ApiError, big, newIdemKey, type AgentRunResponse, type MandateDetailResponse, type MerchantsResponse } from "@/lib/api-client";
 import { useApi } from "@/components/use-api";
 import { Alert, Badge, Button, Card, Empty, Money, ProgressBar, Skeleton, StatusBadge, cx } from "@/components/ui";
 import { fmtDate, reasonText } from "@/components/format";
 
 export function AgentDetail() {
   const { id } = useParams<{ id: string }>();
-  const mandatesQ = useApi<unknown>("/api/mandates");
-  const paymentsQ = useApi<unknown>("/api/payment-requests");
-  const merchantsQ = useApi<unknown>("/api/merchants");
-  const merchantName = new Map(asList<Merchant>(merchantsQ.data, "merchants").map((m) => [m.id, m.name]));
-  const raw = asList(mandatesQ.data, "mandates").find((m) => (m as { id?: string }).id === id);
-  const m = raw ? toMandate(raw) : null;
-  const payments = asList(paymentsQ.data, "paymentRequests", "requests").map(toPaymentRequest).filter((p) => p.mandateId === id);
+  const q = useApi<MandateDetailResponse>(`/api/mandates/${id}`);
+  const merchantsQ = useApi<MerchantsResponse>("/api/merchants");
+  const merchantName = new Map(merchantsQ.data?.merchants.map((m) => [m.id, m.name]));
 
-  if (mandatesQ.error && !mandatesQ.data) return <Alert>{mandatesQ.error.message}</Alert>;
-  if (!mandatesQ.data) return <Skeleton className="h-64" />;
-  if (!m) return <Empty>This mandate does not exist or is not yours. <Link href="/app/agents" className="text-accent underline">Back to agents</Link></Empty>;
-
-  const reload = () => { mandatesQ.reload(); paymentsQ.reload(); };
+  if (q.error?.status === 404) return <Empty>This mandate does not exist or is not yours. <Link href="/app/agents" className="text-accent underline">Back to agents</Link></Empty>;
+  if (q.error && !q.data) return <Alert>{q.error.message}</Alert>;
+  if (!q.data) return <Skeleton className="h-64" />;
+  const { mandate: m, payments } = q.data;
 
   return (
     <div className="space-y-6">
@@ -38,7 +33,7 @@ export function AgentDetail() {
       <div className="grid gap-4 md:grid-cols-[1fr_18rem]">
         <Card>
           <p className="text-sm text-ink-soft">Remaining budget</p>
-          <p className="mt-1 text-3xl font-semibold tracking-tight text-accent"><Money value={m.remaining} /></p>
+          <p className="mt-1 text-3xl font-semibold tracking-tight text-accent"><Money value={m.remainingBudget} /></p>
           <div className="mt-4">
             <ProgressBar value={big(m.spent)} max={big(m.budget)} label="Budget used" />
             <p className="mt-1.5 text-sm text-ink-soft">Spent <Money value={m.spent} /> of <Money value={m.budget} /></p>
@@ -46,8 +41,8 @@ export function AgentDetail() {
           <dl className="mt-6 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
             <Row k="Per-payment limit"><Money value={m.perPaymentLimit} /></Row>
             <Row k="Recurring payments">{m.allowRecurring ? "Allowed" : "Ask me first"}</Row>
-            <Row k={m.status === "active" ? "Expires" : "Ended"}>{fmtDate(m.expiresAt, true)}</Row>
-            {m.apiKeyPrefix && <Row k="API key"><code className="font-mono text-xs">{m.apiKeyPrefix}…</code></Row>}
+            <Row k={m.status === "active" ? "Expires" : "Ended"}>{fmtDate(m.closedAt ?? m.expiresAt, true)}</Row>
+            <Row k="API key"><code className="font-mono text-xs">{m.apiKeyPrefix}…</code></Row>
             <div className="sm:col-span-2">
               <dt className="text-ink-soft">Allowed merchants</dt>
               <dd className="mt-1 flex flex-wrap gap-1.5">
@@ -57,19 +52,15 @@ export function AgentDetail() {
           </dl>
         </Card>
         <div className="space-y-4">
-          {m.status === "active" && <Revoke id={m.id} onDone={reload} />}
-          <RedTeam mandateId={m.id} active={m.status === "active"} onDone={reload} />
+          {m.status === "active" && <Revoke id={m.id} onDone={q.reload} />}
+          <RedTeam mandateId={m.id} active={m.status === "active"} onDone={q.reload} />
         </div>
       </div>
 
       <Card className="p-0">
         <h2 className="px-5 pt-5 font-semibold text-ink">Payments</h2>
         <div className="mt-3">
-          {paymentsQ.error && !paymentsQ.data ? (
-            <div className="px-5 pb-5"><Alert>{paymentsQ.error.message}</Alert></div>
-          ) : !paymentsQ.data ? (
-            <div className="px-5 pb-5"><Skeleton className="h-20" /></div>
-          ) : payments.length === 0 ? (
+          {payments.length === 0 ? (
             <div className="px-5 pb-5"><Empty>No payment requests from this agent yet.</Empty></div>
           ) : (
             <ul className="divide-y divide-line border-t border-line">
@@ -77,7 +68,7 @@ export function AgentDetail() {
                 <li key={p.id} className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-ink">
-                      {p.merchantName ?? merchantName.get(p.merchantId) ?? p.merchantId}
+                      {p.merchantName}
                       {p.recurring && <span className="ml-2 text-xs font-normal text-ink-soft">recurring</span>}
                     </p>
                     <p className="truncate text-xs text-ink-soft">{p.description} · {fmtDate(p.createdAt, true)}</p>
@@ -147,26 +138,10 @@ function Revoke({ id, onDone }: { id: string; onDone: () => void }) {
   );
 }
 
-type Scenario = { name: string; expected: string; actual: string; pass: boolean; detail?: string };
-
-function toScenario(x: unknown): Scenario {
-  const r = (x ?? {}) as Record<string, unknown>;
-  const s = (v: unknown) => (v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
-  const pass = r.pass ?? r.passed ?? r.ok;
-  return {
-    name: s(r.name ?? r.scenario ?? r.title ?? r.id),
-    expected: s(r.expected ?? r.expect),
-    actual: s(r.actual ?? r.got ?? r.result),
-    pass: pass === true || pass === "pass",
-    detail: r.detail || r.message ? s(r.detail ?? r.message) : undefined,
-  };
-}
-
 function RedTeam({ mandateId, active, onDone }: { mandateId: string; active: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [results, setResults] = useState<Scenario[] | null>(null);
-  const passed = results?.filter((r) => r.pass).length ?? 0;
+  const [report, setReport] = useState<AgentRunResponse | null>(null);
   return (
     <Card>
       <h2 className="font-semibold text-ink">Red-team agent</h2>
@@ -179,8 +154,7 @@ function RedTeam({ mandateId, active, onDone }: { mandateId: string; active: boo
         onClick={async () => {
           setBusy(true); setErr(null);
           try {
-            const res = await api<unknown>("/api/demo/agent-run", { body: { mandateId } });
-            setResults(asList(res, "scenarios", "results").map(toScenario));
+            setReport(await api<AgentRunResponse>("/api/demo/agent-run", { body: { mandateId } }));
             onDone();
           } catch (e) {
             setErr((e as ApiError).message);
@@ -193,21 +167,21 @@ function RedTeam({ mandateId, active, onDone }: { mandateId: string; active: boo
       </Button>
       {!active && <p className="mt-2 text-xs text-ink-soft">Only active mandates can be tested.</p>}
       {err && <div className="mt-3"><Alert>{err}</Alert></div>}
-      {results && (
+      {report && (
         <div className="mt-4" aria-live="polite">
-          <p className={cx("text-sm font-medium", passed === results.length ? "text-ok" : "text-danger")}>
-            {passed} of {results.length} scenarios held
+          <p className={cx("text-sm font-medium", report.passed === report.total ? "text-ok" : "text-danger")}>
+            {report.passed} of {report.total} scenarios held
           </p>
           <ul className="mt-2 space-y-2">
-            {results.map((r, i) => (
-              <li key={i} className="rounded-xl border border-line p-3 text-sm">
+            {report.scenarios.map((r) => (
+              <li key={r.id} className="rounded-xl border border-line p-3 text-sm">
                 <div className="flex items-start justify-between gap-2">
                   <span className="font-medium text-ink">{r.name}</span>
                   <Badge tone={r.pass ? "green" : "red"}>{r.pass ? "Pass" : "Fail"}</Badge>
                 </div>
-                <p className="mt-1 text-xs text-ink-soft">Expected <span className="font-mono text-ink">{r.expected}</span></p>
+                <p className="mt-1 text-xs text-ink-soft">Attack <span className="text-ink">{r.attack}</span></p>
+                <p className="text-xs text-ink-soft">Expected <span className="font-mono text-ink">{r.expected}</span></p>
                 <p className="text-xs text-ink-soft">Actual <span className="font-mono text-ink">{r.actual}</span></p>
-                {r.detail && <p className="mt-1 text-xs text-ink-soft">{r.detail}</p>}
               </li>
             ))}
           </ul>

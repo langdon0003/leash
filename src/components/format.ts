@@ -1,22 +1,21 @@
 // nexxo-fp: 58b2e6b8
 // Plain-language labels and date formatting shared by dashboard pages.
+import type { DecisionReason } from "@/lib/api-client";
 
-const REASONS: Record<string, string> = {
+const REASONS: Record<DecisionReason, string> = {
   within_policy: "Within the rules",
   merchant_not_allowed: "Merchant not on the allow-list",
   over_per_payment_limit: "Above the per-payment limit",
   recurring_not_allowed: "Recurring payments are not allowed",
   insufficient_budget: "Not enough budget left",
   mandate_inactive: "Mandate is revoked or expired",
+  mandate_closed: "Mandate was closed before you decided",
   approved_by_user: "Approved by you with a passkey",
-  user_approved: "Approved by you with a passkey",
-  declined_by_user: "Declined by you",
-  user_declined: "Declined by you",
+  rejected_by_user: "Declined by you",
 };
 
 export function reasonText(code: string): string {
-  if (!code) return "";
-  return REASONS[code] ?? code.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  return REASONS[code as DecisionReason] ?? code;
 }
 
 const TX_KINDS: Record<string, string> = {

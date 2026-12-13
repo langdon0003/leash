@@ -3,19 +3,16 @@
 import { useState } from "react";
 import { startAuthentication, WebAuthnError } from "@simplewebauthn/browser";
 import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import { api, ApiError, asList, newIdemKey, toMandate, toPaymentRequest, type Merchant, type PaymentRequest } from "@/lib/api-client";
+import { api, ApiError, newIdemKey, type PaymentRequest, type PaymentRequestResponse, type PaymentRequestsResponse } from "@/lib/api-client";
 import { useApi } from "@/components/use-api";
 import { Alert, Badge, Button, Card, Empty, Money, PageHeader, Skeleton } from "@/components/ui";
 import { fmtDate, reasonText } from "@/components/format";
 
 export default function ApprovalsPage() {
-  const q = useApi<unknown>("/api/payment-requests?status=pending_approval");
-  const merchantsQ = useApi<unknown>("/api/merchants");
-  const mandatesQ = useApi<unknown>("/api/mandates");
-  const merchantName = new Map(asList<Merchant>(merchantsQ.data, "merchants").map((m) => [m.id, m.name]));
-  const agentName = new Map(asList(mandatesQ.data, "mandates").map(toMandate).map((m) => [m.id, m.agentName]));
-  const items = asList(q.data, "paymentRequests", "requests").map(toPaymentRequest).filter((p) => p.status === "pending_approval");
-  const [done, setDone] = useState<Record<string, "approved" | "declined">>({});
+  const q = useApi<PaymentRequestsResponse>("/api/payment-requests?status=pending_approval");
+  // The decided request returned by approve/decline, shown in place of the buttons.
+  const [decided, setDecided] = useState<Record<string, PaymentRequest>>({});
+  const items = q.data?.requests ?? [];
 
   return (
     <div>
@@ -30,13 +27,7 @@ export default function ApprovalsPage() {
         <ul className="space-y-3">
           {items.map((p) => (
             <li key={p.id}>
-              <Request
-                p={p}
-                merchant={p.merchantName ?? merchantName.get(p.merchantId) ?? p.merchantId}
-                agent={p.agentName ?? agentName.get(p.mandateId) ?? "Agent"}
-                outcome={done[p.id]}
-                onDone={(o) => setDone((d) => ({ ...d, [p.id]: o }))}
-              />
+              <Request p={p} decided={decided[p.id]} onDecided={(r) => setDecided((d) => ({ ...d, [p.id]: r }))} />
             </li>
           ))}
         </ul>
@@ -45,20 +36,17 @@ export default function ApprovalsPage() {
   );
 }
 
-function Request({ p, merchant, agent, outcome, onDone }: {
-  p: PaymentRequest; merchant: string; agent: string; outcome?: "approved" | "declined"; onDone: (o: "approved" | "declined") => void;
-}) {
+function Request({ p, decided, onDecided }: { p: PaymentRequest; decided?: PaymentRequest; onDecided: (r: PaymentRequest) => void }) {
   const [busy, setBusy] = useState<"approve" | "decline" | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   async function approve() {
     setBusy("approve"); setErr(null);
     try {
-      const opts = await api<Record<string, unknown>>(`/api/payment-requests/${p.id}/approve/options`, { method: "POST" });
-      const optionsJSON = ("challenge" in opts ? opts : (opts.options ?? opts.optionsJSON)) as PublicKeyCredentialRequestOptionsJSON;
+      const optionsJSON = await api<PublicKeyCredentialRequestOptionsJSON>(`/api/payment-requests/${p.id}/approve/options`, { method: "POST" });
       const assertion = await startAuthentication({ optionsJSON });
-      await api(`/api/payment-requests/${p.id}/approve/verify`, { body: assertion, idempotencyKey: newIdemKey() });
-      onDone("approved");
+      const res = await api<PaymentRequestResponse>(`/api/payment-requests/${p.id}/approve/verify`, { body: assertion, idempotencyKey: newIdemKey() });
+      onDecided(res.request);
     } catch (e) {
       if (e instanceof WebAuthnError || (e instanceof Error && e.name === "NotAllowedError")) {
         setErr("Passkey check was cancelled or timed out. Nothing was paid.");
@@ -73,8 +61,8 @@ function Request({ p, merchant, agent, outcome, onDone }: {
   async function decline() {
     setBusy("decline"); setErr(null);
     try {
-      await api(`/api/payment-requests/${p.id}/decline`, { method: "POST" });
-      onDone("declined");
+      const res = await api<PaymentRequestResponse>(`/api/payment-requests/${p.id}/decline`, { method: "POST" });
+      onDecided(res.request);
     } catch (e) {
       setErr((e as ApiError).message);
     } finally {
@@ -86,8 +74,8 @@ function Request({ p, merchant, agent, outcome, onDone }: {
     <Card as="article">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <p className="text-sm text-ink-soft">{agent} wants to pay</p>
-          <p className="mt-0.5 text-lg font-semibold text-ink">{merchant}</p>
+          <p className="text-sm text-ink-soft">{p.agentName} wants to pay</p>
+          <p className="mt-0.5 text-lg font-semibold text-ink">{p.merchantName}</p>
           <p className="text-sm text-ink-soft">{p.description}{p.recurring ? " · recurring" : ""} · {fmtDate(p.createdAt, true)}</p>
         </div>
         <Money value={p.amount} className="text-2xl font-semibold tracking-tight text-ink" />
@@ -95,8 +83,8 @@ function Request({ p, merchant, agent, outcome, onDone }: {
       <div className="mt-3">
         <Badge tone="amber">{reasonText(p.decisionReason)}</Badge>
       </div>
-      {outcome ? (
-        <div className="mt-4"><Alert tone={outcome === "approved" ? "green" : "blue"}>{outcome === "approved" ? "Approved and paid." : "Declined. The agent was told no."}</Alert></div>
+      {decided ? (
+        <div className="mt-4"><Outcome r={decided} /></div>
       ) : (
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
           <Button onClick={approve} loading={busy === "approve"} disabled={busy !== null}>Approve with passkey</Button>
@@ -106,4 +94,11 @@ function Request({ p, merchant, agent, outcome, onDone }: {
       {err && <div className="mt-3"><Alert>{err}</Alert></div>}
     </Card>
   );
+}
+
+function Outcome({ r }: { r: PaymentRequest }) {
+  if (r.status === "completed") return <Alert tone="green">Approved and paid.</Alert>;
+  if (r.status === "rejected") return <Alert tone="blue">Declined. The agent was told no.</Alert>;
+  // "declined": approved by you, but the mandate could no longer pay (budget ran out, revoked or expired).
+  return <Alert>Not paid: {reasonText(r.decisionReason).toLowerCase()}. Nothing was charged.</Alert>;
 }

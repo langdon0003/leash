@@ -2,7 +2,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import Link from "next/link";
 import { formatVND } from "@/lib/money";
-import { big } from "@/lib/api-client";
+import { big, type Mandate, type PaymentRequest } from "@/lib/api-client";
 
 export function cx(...c: Array<string | false | null | undefined>) {
   return c.filter(Boolean).join(" ");
@@ -59,19 +59,16 @@ export function Badge({ tone = "gray", children }: { tone?: Tone; children: Reac
   return <span className={cx("inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", tones[tone])}>{children}</span>;
 }
 
-const statusTone: Record<string, Tone> = {
-  active: "green", completed: "green", approved: "green", pass: "green",
-  pending_approval: "amber", pending: "amber",
-  revoked: "gray", expired: "gray",
-  declined: "red", rejected: "red", fail: "red",
-};
-const statusLabel: Record<string, string> = {
-  pending_approval: "Waiting for you", rejected: "Declined by you", declined: "Blocked",
+type Status = Mandate["status"] | PaymentRequest["status"];
+const statusBadge: Record<Status, [Tone, string]> = {
+  active: ["green", "Active"], revoked: ["gray", "Revoked"], expired: ["gray", "Expired"],
+  completed: ["green", "Completed"], pending_approval: ["amber", "Waiting for you"],
+  rejected: ["red", "Declined by you"], declined: ["red", "Blocked"],
 };
 
-export function StatusBadge({ status }: { status: string }) {
-  const label = statusLabel[status] ?? status.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
-  return <Badge tone={statusTone[status] ?? "gray"}>{label}</Badge>;
+export function StatusBadge({ status }: { status: Status }) {
+  const [tone, label] = statusBadge[status];
+  return <Badge tone={tone}>{label}</Badge>;
 }
 
 export function ProgressBar({ value, max, label }: { value: bigint; max: bigint; label: string }) {

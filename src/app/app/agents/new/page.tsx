@@ -2,7 +2,7 @@
 "use client";
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
-import { api, ApiError, asList, big, newIdemKey, type Merchant, type Wallet } from "@/lib/api-client";
+import { api, ApiError, big, newIdemKey, type CreateMandateResponse, type MerchantsResponse, type Wallet } from "@/lib/api-client";
 import { formatVND } from "@/lib/money";
 import { useApi } from "@/components/use-api";
 import { Alert, Button, ButtonLink, Card, PageHeader, Skeleton, cx } from "@/components/ui";
@@ -30,12 +30,10 @@ function listNames(names: string[]) {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-type Created = { id: string; apiKey: string; agentName: string };
-
 export default function NewMandatePage() {
-  const merchantsQ = useApi<unknown>("/api/merchants");
+  const merchantsQ = useApi<MerchantsResponse>("/api/merchants");
   const walletQ = useApi<Wallet>("/api/wallet");
-  const merchants = asList<Merchant>(merchantsQ.data, "merchants");
+  const merchants = merchantsQ.data?.merchants ?? [];
   const now = useSyncExternalStore(subscribeMinute, minuteNow, noNow);
 
   const [agentName, setAgentName] = useState("");
@@ -48,7 +46,7 @@ export default function NewMandatePage() {
   const [attempt, setAttempt] = useState<{ key: string; body: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [created, setCreated] = useState<Created | null>(null);
+  const [created, setCreated] = useState<CreateMandateResponse | null>(null);
 
   const expiresAt = now !== null ? new Date(now + days * 86_400_000) : null;
   const available = walletQ.data ? big(walletQ.data.walletBalance) : null;
@@ -80,9 +78,7 @@ export default function NewMandatePage() {
     setAttempt(a);
     setBusy(true); setError(null);
     try {
-      const res = await api<Record<string, unknown>>("/api/mandates", { body: payload, idempotencyKey: a.key });
-      const m = (res.mandate ?? res) as Record<string, unknown>;
-      setCreated({ id: String(m.id ?? res.id ?? ""), apiKey: String(res.apiKey ?? m.apiKey ?? ""), agentName: payload.agentName });
+      setCreated(await api<CreateMandateResponse>("/api/mandates", { body: payload, idempotencyKey: a.key }));
     } catch (err) {
       const e2 = err as ApiError;
       if (!(e2.status === 0 || e2.status >= 500)) setAttempt(null);
@@ -92,7 +88,7 @@ export default function NewMandatePage() {
     }
   }
 
-  if (created) return <KeyOnce created={created} />;
+  if (created) return <KeyOnce {...created} />;
 
   return (
     <div>
@@ -215,23 +211,23 @@ function Field({ id, label, hint, children }: { id: string; label: string; hint?
   );
 }
 
-function KeyOnce({ created }: { created: Created }) {
+function KeyOnce({ mandate, apiKey }: CreateMandateResponse) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
-  const mcp = `claude mcp add --transport http leash ${origin}/api/mcp --header "Authorization: Bearer ${created.apiKey}"`;
+  const mcp = `claude mcp add --transport http leash ${origin}/api/mcp --header "Authorization: Bearer ${apiKey}"`;
   const curl = `curl -X POST ${origin}/api/v1/payments \\
-  -H "Authorization: Bearer ${created.apiKey}" \\
+  -H "Authorization: Bearer ${apiKey}" \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: $(uuidgen)" \\
   -d '{"merchantId":"skyfly-air","amount":"1200000","description":"HAN-DAD flight","recurring":false}'`;
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <PageHeader title={`${created.agentName} is ready`} subtitle="The budget is locked in the agent's own ledger account." />
+      <PageHeader title={`${mandate.agentName} is ready`} subtitle="The budget is locked in the agent's own ledger account." />
       <Card className="border-warn/40">
         <h2 className="font-semibold text-ink">API key</h2>
         <p className="mt-1 text-sm text-warn">Shown once. Copy it now: Leash stores only a hash and cannot show it again.</p>
         <div className="mt-3 flex items-center gap-2 rounded-xl border border-line bg-muted p-3">
-          <code className="min-w-0 flex-1 break-all font-mono text-sm text-ink">{created.apiKey || "(no key returned)"}</code>
-          <CopyButton text={created.apiKey} />
+          <code className="min-w-0 flex-1 break-all font-mono text-sm text-ink">{apiKey ?? "(already shown once: revoke and create a new mandate if you lost it)"}</code>
+          {apiKey && <CopyButton text={apiKey} />}
         </div>
       </Card>
       <Card className="space-y-4">
@@ -240,7 +236,7 @@ function KeyOnce({ created }: { created: Created }) {
         <CodeBlock label="Or call the HTTP API" code={curl} />
       </Card>
       <div className="flex flex-col gap-3 sm:flex-row">
-        {created.id && <ButtonLink href={`/app/agents/${created.id}`}>Open agent page</ButtonLink>}
+        <ButtonLink href={`/app/agents/${mandate.id}`}>Open agent page</ButtonLink>
         <Link href="/app/agents" className="inline-flex min-h-10 items-center justify-center px-4 text-sm text-ink-soft hover:text-ink">All agents</Link>
       </div>
     </div>
