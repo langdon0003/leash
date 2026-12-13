@@ -3,3 +3,7 @@ node_modules
 .env*
 !.env.example
 coverage
+*.tsbuildinfo
+next-env.d.ts
+.pglite
+.vercel
