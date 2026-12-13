@@ -1,0 +1,42 @@
+# nexxo-fp: 1937aa86
+# One-command local run: `docker compose up`, then open http://localhost:3000
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: leash
+      POSTGRES_PASSWORD: leash
+      POSTGRES_DB: leash
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U leash"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    image: node:22
+    working_dir: /app
+    command: sh -c "npm ci && npm run db:migrate && npm run dev -- --hostname 0.0.0.0"
+    environment:
+      DATABASE_URL: postgres://leash:leash@db:5432/leash
+      AUTH_SECRET: ${AUTH_SECRET:-local-dev-secret-change-me-0123456789abcdef}
+      APP_ORIGIN: http://localhost:3000
+      WEBAUTHN_RP_ID: localhost
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      NEXT_PUBLIC_REPO_URL: ${NEXT_PUBLIC_REPO_URL:-}
+    ports: ["3000:3000"]
+    volumes:
+      - .:/app
+      - node_modules:/app/node_modules   # keep Linux deps separate from the host's
+      - next_cache:/app/.next
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  node_modules:
+  next_cache:
