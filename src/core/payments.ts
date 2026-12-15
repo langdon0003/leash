@@ -1,4 +1,5 @@
 // nexxo-fp: aa6b40d8
+import { observe } from "@/lib/metrics";
 // Agent payment requests: policy decision, ledger posting, human approval.
 import { randomUUID } from "node:crypto";
 import { query, tx, type Tx } from "@/lib/db";
@@ -68,7 +69,7 @@ export async function requestPayment(mandate: MandateRow, input: PaymentInput, i
     return err(400, "unknown_merchant", `Unknown merchant "${input.merchantId}". Call list_merchants / GET /api/v1/merchants.`);
 
   const p: PaymentInput = { merchantId: input.merchantId, amount: input.amount, description, recurring: input.recurring };
-  return idempotent(`agent:${mandate.id}`, idemKey, p, async (t) => {
+  const result = await idempotent(`agent:${mandate.id}`, idemKey, p, async (t) => {
     // Row lock serialises every decision on this mandate: the remaining budget we read stays true until COMMIT.
     let m = await loadMandate(t, mandate.id, true);
     if (!m) return { status: 404, body: { error: { code: "not_found", message: "Mandate not found" } } };
@@ -94,6 +95,16 @@ export async function requestPayment(mandate: MandateRow, input: PaymentInput, i
       },
     };
   });
+  if (!result.replayed && [201, 202, 402].includes(result.status)) {
+    observe("payments_created");
+    if (result.status === 201) {
+      observe("payments_auto_approved");
+      observe("payments_completed");
+    } else {
+      observe(result.status === 202 ? "payments_pending_approval" : "payments_declined");
+    }
+  }
+  return result;
 }
 
 const VIEW_SQL = `SELECT r.id, r.mandate_id, m.agent_name, r.merchant_id, mc.name AS merchant_name, r.amount::text AS amount,
@@ -156,7 +167,7 @@ async function lockPending(t: Tx, userId: string, requestId: string) {
  * if the mandate closed or the money is no longer there, the request is declined instead of paid.
  */
 export async function approvePayment(userId: string, requestId: string): Promise<PaymentRequestView> {
-  return tx(async (t) => {
+  const result = await tx(async (t) => {
     const locked = await lockPending(t, userId, requestId);
     const m = await expireIfDue(t, locked.m);
     const { r } = locked;
@@ -177,10 +188,12 @@ export async function approvePayment(userId: string, requestId: string): Promise
       { amount: v.amount, merchantId: v.merchantId, reason: v.decisionReason });
     return v;
   });
+  observe(result.status === "completed" ? "payments_completed" : "payments_declined");
+  return result;
 }
 
 export async function declinePayment(userId: string, requestId: string): Promise<PaymentRequestView> {
-  return tx(async (t) => {
+  const result = await tx(async (t) => {
     await lockPending(t, userId, requestId);
     await t.query(`UPDATE payment_requests SET status = 'rejected', decision_reason = 'rejected_by_user', decided_at = now(), decided_by = $2::uuid
                     WHERE id = $1::uuid`, [requestId, userId]);
@@ -188,6 +201,8 @@ export async function declinePayment(userId: string, requestId: string): Promise
     await audit(t, `user:${userId}`, "payment_rejected", requestId, { amount: v.amount, merchantId: v.merchantId });
     return v;
   });
+  observe("payments_declined");
+  return result;
 }
 
 /** Ensures the request exists, is the user's, and still pending (before issuing a passkey challenge). */

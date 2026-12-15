@@ -140,6 +140,14 @@ Full reference: [`docs/AGENT_API.md`](docs/AGENT_API.md).
 - No session list or per-device revocation UI yet.
 - Approval requires a passkey. A user who has only ever used OTP is prompted to add one first.
 
+## Production readiness
+
+Moving VND from a wallet into a mandate reserves funds like an authorization hold. A completed payment posts the capture to the merchant account. Closing a mandate releases the unused hold. A bank integration would track external settlement separately, post reversals as compensating entries, and reconcile each processor statement against ledger postings and the invariant checks. Leash stores no card numbers (PANs). Before adding card acceptance, use a hosted processor and confirm PCI DSS scope for the complete payment flow.
+
+`/api/health` probes the database. API responses carry an `x-request-id` for tracing structured events. `/api/metrics` exposes per-process Prometheus counters that reset on restart. The decline counter covers payment and approval decisions. Inspect the mandate audit events for pending requests declined in bulk on expiry or revocation. For production, export counters and latency histograms across instances. Page immediately on a failed invariant or broken hash chain. Alert on a sustained increase in the payment decline rate, idempotency replays, or p99 request latency.
+
+Use expand/contract migrations so old and new deployments can run together. Add compatible columns first, backfill in batches, switch reads and writes, then remove obsolete columns after the rollback window. Enable encrypted Postgres backups and point-in-time recovery, and rehearse restoring into an isolated database and running the invariants. Rotate database and provider credentials with an overlap window, then revoke the old credentials. Plan session invalidation or dual-key verification before rotating authentication secrets.
+
 ## How I built it: agents in parallel
 
 **1. Brainstorm.** Three agents brainstormed the four topics from different angles: emerging-market product, ledger engineering, and the CTO as reviewer. I rejected the first two shortlisted ideas, card-style holds and VietQR payment links, because both already exist as products. I asked for a market check before choosing agent spending mandates.

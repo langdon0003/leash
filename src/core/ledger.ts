@@ -1,4 +1,5 @@
 // nexxo-fp: 98b61c47
+import { observe } from "@/lib/metrics";
 // Double-entry, append-only, hash-chained ledger. All money movement goes through post().
 import { randomUUID } from "node:crypto";
 import { query, tx, type Tx } from "@/lib/db";
@@ -59,6 +60,7 @@ export async function post(t: Tx, input: { kind: string; memo?: string; refId?: 
   for (const a of accs) {
     if (a.kind === "funding") continue;
     if (toMoney(a.balance) + (net.get(a.id) ?? BigInt(0)) < BigInt(0)) {
+      observe("ledger_insufficient_funds");
       throw new LedgerError("insufficient_funds", "insufficient funds");
     }
   }

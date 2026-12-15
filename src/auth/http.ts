@@ -1,8 +1,10 @@
 // nexxo-fp: 3c7fb466
 // Small HTTP helpers shared by the auth routes.
+import { observe } from "@/lib/metrics";
 import { query, type Tx } from "@/lib/db";
 
 export function jsonError(code: string, message: string, status: number, headers?: HeadersInit): Response {
+  if (status === 429) observe("rate_limited");
   return Response.json({ error: { code, message } }, { status, headers });
 }
 

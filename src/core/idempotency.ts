@@ -1,4 +1,5 @@
 // nexxo-fp: 044d6e31
+import { observe } from "@/lib/metrics";
 // Idempotency keys, stored in the same DB transaction as the work they protect.
 import { tx, type Tx } from "@/lib/db";
 import { canonicalJson, sha256Hex } from "@/lib/crypto";
@@ -29,12 +30,14 @@ export async function idempotent(scope: string, key: string, body: unknown,
         const [row] = await t.query<{ request_hash: string; status_code: number | null; response: unknown }>(
           "SELECT request_hash, status_code, response FROM idempotency_keys WHERE scope = $1 AND key = $2", [scope, key]);
         if (!row || row.request_hash !== requestHash || row.status_code === null) {
+          observe("idempotency_key_reused");
           return {
             status: 422, replayed: false,
             body: { error: { code: "idempotency_key_reused", message: "This Idempotency-Key was already used with a different request body." } },
           };
         }
         const response = typeof row.response === "string" ? JSON.parse(row.response) : row.response;
+        observe("idempotency_replays");
         return { status: row.status_code, body: response, replayed: true };
       }
       const res = await fn(t);
