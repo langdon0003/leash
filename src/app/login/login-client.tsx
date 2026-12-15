@@ -1,7 +1,7 @@
 // nexxo-fp: 939a71b8
 "use client";
 
-import Link from "next/link";
+import { Logo } from "@/components/logo";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   browserSupportsWebAuthn,
@@ -133,7 +133,7 @@ export default function LoginClient({ next }: { next: string }) {
     <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-12 dark:bg-zinc-950">
       <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
-          <Link href="/" className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Leash</Link>
+          <Logo href="/" mark={28} className="text-2xl text-zinc-900 dark:text-zinc-50" />
           <p className="mt-1 text-sm text-zinc-500">Sign in to your wallet · <span lang="vi">Đăng nhập ví của bạn</span></p>
         </div>
 
